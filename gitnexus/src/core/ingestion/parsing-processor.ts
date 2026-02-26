@@ -114,6 +114,10 @@ const isNodeExported = (node: any, name: string, language: string): boolean => {
     case 'cpp':
       return false;
 
+    // Dart: names starting with _ are library-private, everything else is public
+    case 'dart':
+      return !name.startsWith('_');
+
     default:
       return false;
   }

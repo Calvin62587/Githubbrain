@@ -10,6 +10,7 @@ import CSharp from 'tree-sitter-c-sharp';
 import Go from 'tree-sitter-go';
 import Rust from 'tree-sitter-rust';
 import PHP from 'tree-sitter-php';
+import Dart from 'tree-sitter-dart';
 import { SupportedLanguages } from '../../../config/supported-languages.js';
 import { LANGUAGE_QUERIES } from '../tree-sitter-queries.js';
 import { getLanguageFromFilename } from '../utils.js';
@@ -103,6 +104,7 @@ const languageMap: Record<string, any> = {
   [SupportedLanguages.Go]: Go,
   [SupportedLanguages.Rust]: Rust,
   [SupportedLanguages.PHP]: PHP.php_only,
+  [SupportedLanguages.Dart]: Dart,
 };
 
 const setLanguage = (language: SupportedLanguages, filePath: string): void => {
@@ -206,6 +208,10 @@ const isNodeExported = (node: any, name: string, language: string): boolean => {
       // Top-level functions (no parent class) are globally accessible
       return true;
 
+    // Dart: names starting with _ are library-private, everything else is public
+    case 'dart':
+      return !name.startsWith('_');
+
     default:
       return false;
   }
@@ -222,6 +228,9 @@ const FUNCTION_NODE_TYPES = new Set([
   'method_declaration', 'constructor_declaration',
   'local_function_statement', 'function_item', 'impl_item',
   'anonymous_function_creation_expression',  // PHP anonymous functions
+  // Dart
+  'function_signature',
+  'method_signature',
 ]);
 
 /** Walk up AST to find enclosing function, return its generateId or null for top-level */
@@ -319,6 +328,10 @@ const BUILT_INS = new Set([
   'mutex_lock', 'mutex_unlock', 'mutex_init',
   'kfree', 'kmalloc', 'kzalloc', 'kcalloc', 'krealloc', 'kvmalloc', 'kvfree',
   'get', 'put',
+  // Dart/Flutter built-ins
+  'print', 'debugPrint', 'setState', 'initState', 'dispose', 'didChangeDependencies',
+  'didUpdateWidget', 'deactivate', 'reassemble',
+  'runApp', 'debugDumpApp', 'debugDumpRenderTree',
   // PHP built-ins
   'echo', 'isset', 'empty', 'unset', 'list', 'array', 'compact', 'extract',
   'count', 'strlen', 'strpos', 'strrpos', 'substr', 'strtolower', 'strtoupper', 'trim',
