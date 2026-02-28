@@ -103,6 +103,22 @@ const ENTRY_POINT_PATTERNS: Record<string, RegExp[]> = {
     /^Start$/,                // Start methods
   ],
 
+  // Dart / Flutter
+  'dart': [
+    /^main$/,                 // THE entry point
+    /^build$/,                // Widget.build() method
+    /^initState$/,            // StatefulWidget lifecycle
+    /^dispose$/,              // Cleanup lifecycle
+    /^createState$/,          // StatefulWidget.createState()
+    /Widget$/,                // Custom widget classes
+    /Page$/,                  // Page classes
+    /Screen$/,                // Screen classes
+    /^on[A-Z]/,               // Event handlers
+    /Controller$/,            // Controllers
+    /Notifier$/,              // Riverpod notifiers
+    /Provider$/,              // Provider pattern
+  ],
+
   // PHP / Laravel
   'php': [
     /Controller$/,            // UserController (class name convention)
@@ -274,6 +290,8 @@ export function isTestFile(filePath: string): boolean {
     // C# test patterns
     p.includes('.tests/') ||
     p.includes('tests.cs') ||
+    // Dart/Flutter test patterns
+    p.endsWith('_test.dart') ||
     // PHP/Laravel test patterns
     p.endsWith('test.php') ||
     p.endsWith('spec.php') ||

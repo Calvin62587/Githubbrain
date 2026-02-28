@@ -9,6 +9,7 @@ export enum SupportedLanguages {
     Go = 'go',
     Rust = 'rust',
     PHP = 'php',
+    Dart = 'dart',
     // Ruby = 'ruby',
     // Swift = 'swift',
 }

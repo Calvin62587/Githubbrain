@@ -37,6 +37,8 @@ export const getLanguageFromFilename = (filename: string): SupportedLanguages | 
       filename.endsWith('.php5') || filename.endsWith('.php8')) {
     return SupportedLanguages.PHP;
   }
+  // Dart
+  if (filename.endsWith('.dart')) return SupportedLanguages.Dart;
   return null;
 };
 

@@ -37,6 +37,8 @@ const FUNCTION_NODE_TYPES = new Set([
   // Rust
   'function_item',
   'impl_item', // Methods inside impl blocks
+  // Dart (method_signature wraps function_signature in class bodies)
+  'function_signature',
 ]);
 
 /**
@@ -315,6 +317,10 @@ const BUILT_IN_NAMES = new Set([
   'open', 'read', 'write', 'close', 'append', 'extend', 'update',
   'super', 'type', 'isinstance', 'issubclass', 'getattr', 'setattr', 'hasattr',
   'enumerate', 'zip', 'sorted', 'reversed', 'min', 'max', 'sum', 'abs',
+  // Dart/Flutter built-ins
+  'print', 'debugPrint', 'setState', 'initState', 'dispose', 'didChangeDependencies',
+  'didUpdateWidget', 'deactivate', 'reassemble',
+  'runApp', 'debugDumpApp', 'debugDumpRenderTree',
   // C/C++ standard library and common kernel helpers
   'printf', 'fprintf', 'sprintf', 'snprintf', 'vprintf', 'vfprintf', 'vsprintf', 'vsnprintf',
   'scanf', 'fscanf', 'sscanf',

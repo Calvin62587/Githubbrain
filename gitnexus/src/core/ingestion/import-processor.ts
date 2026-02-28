@@ -122,6 +122,30 @@ async function loadGoModulePath(repoRoot: string): Promise<GoModuleConfig | null
   return null;
 }
 
+/** Dart pubspec.yaml config */
+interface DartPubspecConfig {
+  /** Package name from pubspec.yaml */
+  packageName: string;
+}
+
+async function loadDartPubspec(repoRoot: string): Promise<DartPubspecConfig | null> {
+  try {
+    const pubspecPath = path.join(repoRoot, 'pubspec.yaml');
+    const content = await fs.readFile(pubspecPath, 'utf-8');
+    // Simple YAML parsing for "name: <package_name>" line
+    const match = content.match(/^name:\s*(\S+)/m);
+    if (match) {
+      if (isDev) {
+        console.log(`📦 Loaded Dart package name: ${match[1]}`);
+      }
+      return { packageName: match[1] };
+    }
+  } catch {
+    // No pubspec.yaml
+  }
+  return null;
+}
+
 /** PHP Composer PSR-4 autoload config */
 interface ComposerConfig {
   /** Map of namespace prefix -> directory (e.g., "App\\" -> "app/") */
@@ -176,6 +200,8 @@ const EXTENSIONS = [
   '.rs', '/mod.rs',
   // PHP
   '.php', '.phtml',
+  // Dart
+  '.dart',
 ];
 
 /**
@@ -688,6 +714,7 @@ export const processImports = async (
   const tsconfigPaths = await loadTsconfigPaths(effectiveRoot);
   const goModule = await loadGoModulePath(effectiveRoot);
   const composerConfig = await loadComposerConfig(effectiveRoot);
+  const dartPubspec = await loadDartPubspec(effectiveRoot);
 
   // Helper: add an IMPORTS edge + update import map
   const addImportEdge = (filePath: string, resolvedPath: string) => {
@@ -812,6 +839,54 @@ export const processImports = async (
           // Fall through if no files found (package might be external)
         }
 
+        // ---- Dart: handle package: and dart: imports ----
+        if (language === SupportedLanguages.Dart) {
+          // Skip SDK imports (dart:core, dart:async, etc.)
+          if (rawImportPath.startsWith('dart:')) {
+            return;
+          }
+
+          // package: imports → resolve via pubspec.yaml package name
+          if (rawImportPath.startsWith('package:') && dartPubspec) {
+            const prefix = `package:${dartPubspec.packageName}/`;
+            if (rawImportPath.startsWith(prefix)) {
+              // Internal package import: package:my_app/foo/bar.dart → lib/foo/bar.dart
+              const relativePath = 'lib/' + rawImportPath.slice(prefix.length);
+              const resolved = tryResolveWithExtensions(relativePath, allFilePaths);
+              if (resolved) {
+                addImportEdge(file.path, resolved);
+              }
+              return;
+            }
+            // External package import — skip (not in repo)
+            return;
+          }
+
+          // Relative imports (./foo.dart, ../bar.dart)
+          if (rawImportPath.startsWith('.')) {
+            const currentDir = file.path.split('/').slice(0, -1);
+            const parts = rawImportPath.split('/');
+            for (const part of parts) {
+              if (part === '.') continue;
+              if (part === '..') { currentDir.pop(); }
+              else { currentDir.push(part); }
+            }
+            const resolved = currentDir.join('/');
+            if (allFilePaths.has(resolved)) {
+              addImportEdge(file.path, resolved);
+            }
+            return;
+          }
+
+          // Bare relative import without ./ prefix (e.g., 'models/user.dart')
+          const currentDir = file.path.split('/').slice(0, -1).join('/');
+          const resolved = currentDir + '/' + rawImportPath;
+          if (allFilePaths.has(resolved)) {
+            addImportEdge(file.path, resolved);
+          }
+          return;
+        }
+
         // ---- PHP: handle namespace-based imports (use statements) ----
         if (language === SupportedLanguages.PHP) {
           const resolved = resolvePhpImport(rawImportPath, composerConfig, allFilePaths, normalizedFileList, allFileList, index);
@@ -871,6 +946,7 @@ export const processImportsFromExtracted = async (
   const tsconfigPaths = await loadTsconfigPaths(effectiveRoot);
   const goModule = await loadGoModulePath(effectiveRoot);
   const composerConfig = await loadComposerConfig(effectiveRoot);
+  const dartPubspec = await loadDartPubspec(effectiveRoot);
 
   const addImportEdge = (filePath: string, resolvedPath: string) => {
     const sourceId = generateId('File', filePath);
@@ -974,6 +1050,36 @@ export const processImportsFromExtracted = async (
       if (language === SupportedLanguages.PHP) {
         const resolved = resolvePhpImport(rawImportPath, composerConfig, allFilePaths, normalizedFileList, allFileList, index);
         if (resolved) {
+          resolveCache.set(cacheKey, resolved);
+          addImportEdge(filePath, resolved);
+        }
+        continue;
+      }
+
+      // Dart: handle package: and dart: imports
+      if (language === SupportedLanguages.Dart) {
+        if (rawImportPath.startsWith('dart:')) continue; // skip SDK imports
+        if (rawImportPath.startsWith('package:') && dartPubspec) {
+          const prefix = `package:${dartPubspec.packageName}/`;
+          if (rawImportPath.startsWith(prefix)) {
+            const relativePath = 'lib/' + rawImportPath.slice(prefix.length);
+            if (allFilePaths.has(relativePath)) {
+              resolveCache.set(cacheKey, relativePath);
+              addImportEdge(filePath, relativePath);
+            }
+          }
+          continue;
+        }
+        // Relative imports
+        const currentDir = filePath.split('/').slice(0, -1);
+        const parts = rawImportPath.replace(/^\.\//, '').split('/');
+        const resolvedParts = [...currentDir];
+        for (const part of parts) {
+          if (part === '..') resolvedParts.pop();
+          else if (part !== '.') resolvedParts.push(part);
+        }
+        const resolved = resolvedParts.join('/');
+        if (allFilePaths.has(resolved)) {
           resolveCache.set(cacheKey, resolved);
           addImportEdge(filePath, resolved);
         }
