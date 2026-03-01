@@ -37,6 +37,9 @@ const FUNCTION_NODE_TYPES = new Set([
   // Rust
   'function_item',
   'impl_item', // Methods inside impl blocks
+  // Ruby
+  'method',           // def foo
+  'singleton_method', // def self.foo
   // Kotlin (function_declaration already included above via JS/TS)
   'anonymous_function',
   'lambda_literal',
@@ -107,6 +110,18 @@ const findEnclosingFunction = (
                          current.children?.find((c: any) => c.type === 'identifier');
         funcName = nameNode?.text;
         label = 'Method'; // Treat constructors as methods for process detection
+      } else if (current.type === 'method') {
+        // Ruby instance method: def foo
+        const nameNode = current.childForFieldName?.('name') ||
+                         current.children?.find((c: any) => c.type === 'identifier');
+        funcName = nameNode?.text;
+        label = 'Method';
+      } else if (current.type === 'singleton_method') {
+        // Ruby class method: def self.foo
+        const nameNode = current.childForFieldName?.('name') ||
+                         current.children?.find((c: any) => c.type === 'identifier');
+        funcName = nameNode?.text;
+        label = 'Function';
       } else if (current.type === 'arrow_function' || current.type === 'function_expression') {
         // Arrow/expression: const foo = () => {} - check parent variable declarator
         const parent = current.parent;
@@ -208,6 +223,76 @@ export const processCalls = async (
 
       const calledName = nameNode.text;
 
+      // Ruby: route special calls to heritage or properties (imports handled by import-processor)
+      if (language === 'ruby') {
+        const callNode = captureMap['call'];
+
+        // require/require_relative → already handled by import-processor, skip
+        if (calledName === 'require' || calledName === 'require_relative') return;
+
+        // include/extend/prepend → heritage (mixin) relationships
+        if (calledName === 'include' || calledName === 'extend' || calledName === 'prepend') {
+          let enclosingClass: string | null = null;
+          let current = callNode.parent;
+          while (current) {
+            if (current.type === 'class' || current.type === 'module') {
+              const cn = current.childForFieldName?.('name');
+              if (cn) { enclosingClass = cn.text; break; }
+            }
+            current = current.parent;
+          }
+          if (enclosingClass) {
+            const argList = callNode.childForFieldName?.('arguments');
+            for (const arg of (argList?.children ?? [])) {
+              if (arg.type === 'constant' || arg.type === 'scope_resolution') {
+                const mixinName = arg.text;
+                const childId = symbolTable.lookupExact(file.path, enclosingClass) ||
+                                symbolTable.lookupFuzzy(enclosingClass)[0]?.nodeId ||
+                                generateId('Class', `${file.path}:${enclosingClass}`);
+                const parentId = symbolTable.lookupFuzzy(mixinName)[0]?.nodeId ||
+                                 generateId('Module', `${mixinName}`);
+                if (childId && parentId) {
+                  const relId = generateId('IMPLEMENTS', `${childId}->${parentId}`);
+                  graph.addRelationship({
+                    id: relId, sourceId: childId, targetId: parentId,
+                    type: 'IMPLEMENTS', confidence: 1.0, reason: 'trait-impl',
+                  });
+                }
+              }
+            }
+          }
+          return;
+        }
+
+        // attr_accessor/attr_reader/attr_writer → property definitions
+        if (calledName === 'attr_accessor' || calledName === 'attr_reader' || calledName === 'attr_writer') {
+          const argList = callNode.childForFieldName?.('arguments');
+          for (const arg of (argList?.children ?? [])) {
+            if (arg.type === 'simple_symbol') {
+              const propName = arg.text.replace(/^:/, '');
+              const nodeId = generateId('Property', `${file.path}:${propName}`);
+              graph.addNode({
+                id: nodeId,
+                label: 'Property' as any,
+                properties: {
+                  name: propName, filePath: file.path,
+                  startLine: arg.startPosition.row, endLine: arg.endPosition.row,
+                  language: 'ruby', isExported: true,
+                },
+              });
+              symbolTable.add(file.path, propName, nodeId, 'Property');
+              const fileId = generateId('File', file.path);
+              const relId = generateId('DEFINES', `${fileId}->${nodeId}`);
+              graph.addRelationship({
+                id: relId, sourceId: fileId, targetId: nodeId,
+                type: 'DEFINES', confidence: 1.0, reason: '',
+              });
+            }
+          }
+          return;
+        }
+      }
+
       // Skip common built-ins and noise
       if (isBuiltInOrNoise(calledName)) return;
 
@@ -224,10 +309,10 @@ export const processCalls = async (
       // 5. Find the enclosing function (caller)
       const callNode = captureMap['call'];
       const enclosingFuncId = findEnclosingFunction(callNode, file.path, symbolTable);
-      
+
       // Use enclosing function as source, fallback to file for top-level calls
       const sourceId = enclosingFuncId || generateId('File', file.path);
-      
+
       const relId = generateId('CALLS', `${sourceId}:${calledName}->${resolved.nodeId}`);
 
       graph.addRelationship({
@@ -365,6 +450,21 @@ const BUILT_IN_NAMES = new Set([
   'mutex_lock', 'mutex_unlock', 'mutex_init',
   'kfree', 'kmalloc', 'kzalloc', 'kcalloc', 'krealloc', 'kvmalloc', 'kvfree',
   'get', 'put',
+  // Ruby built-ins and Kernel methods
+  'puts', 'print', 'p', 'pp', 'warn', 'raise', 'fail',
+  'require', 'require_relative', 'load', 'autoload',
+  'include', 'extend', 'prepend',
+  'attr_accessor', 'attr_reader', 'attr_writer',
+  'public', 'private', 'protected', 'module_function',
+  'lambda', 'proc', 'block_given?',
+  'nil?', 'is_a?', 'kind_of?', 'instance_of?', 'respond_to?',
+  'freeze', 'frozen?', 'dup', 'clone', 'tap', 'then', 'yield_self',
+  // Ruby enumerables
+  'each', 'map', 'select', 'reject', 'find', 'detect', 'collect',
+  'inject', 'reduce', 'flat_map', 'each_with_object', 'each_with_index',
+  'any?', 'all?', 'none?', 'count', 'first', 'last',
+  'sort', 'sort_by', 'min', 'max', 'min_by', 'max_by',
+  'group_by', 'partition', 'zip', 'compact', 'flatten', 'uniq',
   // Swift/iOS built-ins and standard library
   'print', 'debugPrint', 'dump', 'fatalError', 'precondition', 'preconditionFailure',
   'assert', 'assertionFailure', 'NSLog',
